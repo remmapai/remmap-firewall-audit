@@ -1,0 +1,51 @@
+{
+  "SecurityGroups": [
+    {
+      "GroupId": "sg-0123456789abcdef0",
+      "GroupName": "web",
+      "IpPermissions": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 443,
+          "ToPort": 443,
+          "IpRanges": [
+            {
+              "CidrIp": "0.0.0.0/0",
+              "Description": "public https"
+            }
+          ],
+          "Ipv6Ranges": [
+            {
+              "CidrIpv6": "::/0",
+              "Description": "public https v6"
+            }
+          ]
+        },
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 22,
+          "ToPort": 22,
+          "IpRanges": [
+            {
+              "CidrIp": "192.0.2.0/24",
+              "Description": "bastion ssh"
+            }
+          ]
+        }
+      ],
+      "IpPermissionsEgress": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 443,
+          "ToPort": 443,
+          "IpRanges": [
+            {
+              "CidrIp": "0.0.0.0/0",
+              "Description": "https egress"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

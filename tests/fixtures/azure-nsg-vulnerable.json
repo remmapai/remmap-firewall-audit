@@ -1,0 +1,94 @@
+{
+  "name": "app-nsg",
+  "properties": {
+    "securityRules": [
+      {
+        "name": "allow-ssh",
+        "properties": {
+          "access": "Allow",
+          "direction": "Inbound",
+          "protocol": "Tcp",
+          "sourceAddressPrefix": "*",
+          "destinationPortRange": "22",
+          "priority": 100
+        }
+      },
+      {
+        "name": "allow-rdp",
+        "properties": {
+          "access": "Allow",
+          "direction": "Inbound",
+          "protocol": "*",
+          "sourceAddressPrefixes": [
+            "Internet"
+          ],
+          "destinationPortRanges": [
+            "3389"
+          ],
+          "priority": 110,
+          "description": "rdp"
+        }
+      },
+      {
+        "name": "allow-db",
+        "properties": {
+          "access": "Allow",
+          "direction": "Inbound",
+          "protocol": "Tcp",
+          "sourceAddressPrefix": "0.0.0.0/0",
+          "destinationPortRange": "1433",
+          "priority": 120,
+          "description": "sql"
+        }
+      },
+      {
+        "name": "deny-ssh-later",
+        "properties": {
+          "access": "Deny",
+          "direction": "Inbound",
+          "protocol": "Tcp",
+          "sourceAddressPrefix": "*",
+          "destinationPortRange": "22",
+          "priority": 200,
+          "description": "late deny"
+        }
+      },
+      {
+        "name": "allow-ollama",
+        "properties": {
+          "access": "Allow",
+          "direction": "Inbound",
+          "protocol": "Tcp",
+          "sourceAddressPrefix": "*",
+          "destinationPortRange": "11434",
+          "priority": 130,
+          "description": "model"
+        }
+      }
+    ],
+    "defaultSecurityRules": [
+      {
+        "name": "AllowVNetInBound",
+        "properties": {
+          "access": "Allow",
+          "direction": "Inbound",
+          "protocol": "*",
+          "sourceAddressPrefix": "VirtualNetwork",
+          "destinationPortRange": "*",
+          "priority": 65000
+        }
+      },
+      {
+        "name": "DenyAllInBound",
+        "properties": {
+          "access": "Deny",
+          "direction": "Inbound",
+          "protocol": "*",
+          "sourceAddressPrefix": "*",
+          "destinationPortRange": "*",
+          "priority": 65500
+        }
+      }
+    ]
+  }
+}

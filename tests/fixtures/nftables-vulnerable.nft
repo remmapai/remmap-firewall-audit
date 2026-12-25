@@ -1,0 +1,16 @@
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iif "lo" accept
+		ct state established,related accept
+		tcp dport 22 accept
+		ip saddr 0.0.0.0/0 tcp dport { 2379, 2380 } accept
+		tcp dport 8000-9000 accept
+		ip6 saddr ::/0 tcp dport 6443 accept
+		tcp dport 445 drop
+		udp dport 53 accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+}

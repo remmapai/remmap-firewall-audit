@@ -1,0 +1,33 @@
+name: "RemMap Firewall Audit"
+description: "Offline audit of iptables, nftables, ufw, pf, AWS/Azure/GCP security groups, and Terraform AWS security groups with SARIF output."
+author: "RemMap"
+branding:
+  icon: "shield"
+  color: "blue"
+inputs:
+  path:
+    description: "Firewall ruleset file, cloud security group export, or directory to audit"
+    required: true
+  input-format:
+    description: "Input format: auto, iptables, nftables, ufw, pf, aws-sg, azure-nsg, gcp-firewall, terraform-aws"
+    required: false
+    default: "auto"
+  fail-on:
+    description: "Minimum severity to fail CI: error, warning, info, never"
+    required: false
+    default: "error"
+  sarif-file:
+    description: "Optional path to write SARIF 2.1.0 report"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: Run remmap-firewall-audit
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.input-format }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/action-run.sh"

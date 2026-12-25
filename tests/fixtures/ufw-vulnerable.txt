@@ -1,0 +1,13 @@
+Status: active
+Logging: on (low)
+Default: allow (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    Anywhere
+3389                       ALLOW IN    Anywhere
+5432/tcp                   ALLOW IN    Anywhere (v6)
+Anywhere                   ALLOW IN    192.0.2.10
+80,443/tcp                 ALLOW IN    Anywhere
+6000:6100/tcp              ALLOW IN    Anywhere

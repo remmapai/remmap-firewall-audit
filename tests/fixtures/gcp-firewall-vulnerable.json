@@ -1,0 +1,84 @@
+{
+  "items": [
+    {
+      "name": "allow-all-internal-mistake",
+      "network": "projects/example/global/networks/default",
+      "direction": "INGRESS",
+      "priority": 1000,
+      "sourceRanges": [
+        "0.0.0.0/0"
+      ],
+      "allowed": [
+        {
+          "IPProtocol": "all"
+        }
+      ]
+    },
+    {
+      "name": "allow-mongo",
+      "direction": "INGRESS",
+      "priority": 1000,
+      "sourceRanges": [
+        "0.0.0.0/0"
+      ],
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "27017"
+          ]
+        }
+      ],
+      "description": "mongo"
+    },
+    {
+      "name": "allow-kubelet",
+      "direction": "INGRESS",
+      "priority": 1000,
+      "sourceRanges": [
+        "::/0"
+      ],
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "10250"
+          ]
+        }
+      ],
+      "description": "kubelet"
+    },
+    {
+      "name": "allow-egress-all",
+      "direction": "EGRESS",
+      "priority": 1000,
+      "destinationRanges": [
+        "0.0.0.0/0"
+      ],
+      "allowed": [
+        {
+          "IPProtocol": "all"
+        }
+      ],
+      "description": "egress"
+    },
+    {
+      "name": "disabled-ssh",
+      "direction": "INGRESS",
+      "priority": 1000,
+      "sourceRanges": [
+        "0.0.0.0/0"
+      ],
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "disabled": true,
+      "description": "off"
+    }
+  ]
+}
