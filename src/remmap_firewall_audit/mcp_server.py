@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .engine import FORMATS_HELP, audit_file, audit_text
+from .engine import FORMATS_HELP, audit_file, audit_text, query_file, query_text
 from .rules import RULES
 
 _FORMAT_ENUM = ["auto", *FORMATS_HELP]
@@ -18,7 +18,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "audit_firewall_config",
         "description": (
             "Audit firewall ruleset text offline: iptables-save, nft list ruleset, ufw status, pf.conf, "
-            "AWS security group JSON, Azure NSG JSON, GCP VPC firewall JSON, or Terraform AWS security groups."
+            "AWS/Azure/GCP security groups, Terraform AWS, Palo Alto PAN-OS (set/XML), FortiGate, Cisco ASA, or Juniper SRX."
         ),
         "inputSchema": {
             "type": "object",
@@ -42,6 +42,23 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "query_reachability",
+        "description": (
+            "Evaluate an offline reachability query (e.g. 'src=1.2.3.4 dst=10.0.1.5 port=tcp/22 src-zone=untrust dst-zone=trust') "
+            "against firewall configuration text or a local file, returning verdict, matching rule, reason, and shadowed rules."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Reachability query string: src=<ip/cidr> dst=<ip/cidr> port=<proto/port> [src-zone=...] [dst-zone=...]"},
+                "config": {"type": "string", "description": "Firewall configuration text (provide either config or path)"},
+                "path": {"type": "string", "description": "Path to a local firewall configuration file (provide either config or path)"},
+                "format": {"type": "string", "enum": _FORMAT_ENUM, "default": "auto"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "list_rules",
         "description": "List the remmap-firewall-audit rule catalog.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -53,21 +70,33 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     fmt = args.get("format", "auto") or "auto"
     if name == "audit_firewall_config":
         detected, findings = audit_text(str(args.get("config", "")), "<config>", fmt)
-    elif name == "audit_firewall_file":
+        return {"format": detected, "findings": [f.to_dict() for f in findings]}
+    if name == "audit_firewall_file":
         p = Path(str(args.get("path", "")))
         if not p.is_file():
             raise ValueError(f"file not found: {p}")
         detected, findings = audit_file(p, fmt)
-    elif name == "list_rules":
+        return {"format": detected, "findings": [f.to_dict() for f in findings]}
+    if name == "query_reachability":
+        qstr = str(args.get("query", ""))
+        if args.get("path"):
+            p = Path(str(args["path"]))
+            if not p.is_file():
+                raise ValueError(f"file not found: {p}")
+            res = query_file(p, qstr, fmt)
+        elif "config" in args:
+            res = query_text(str(args.get("config", "")), qstr, "<config>", fmt)
+        else:
+            raise ValueError("query_reachability requires either 'config' or 'path'")
+        return res.to_dict()
+    if name == "list_rules":
         return {
             "rules": [
                 {"id": r.id, "severity": r.severity, "category": r.category, "title": r.title, "remediation": r.remediation}
                 for r in RULES.values()
             ]
         }
-    else:
-        raise ValueError(f"unknown tool: {name}")
-    return {"format": detected, "findings": [f.to_dict() for f in findings]}
+    raise ValueError(f"unknown tool: {name}")
 
 
 def handle_rpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:

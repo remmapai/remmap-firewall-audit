@@ -1,0 +1,37 @@
+config firewall address
+    edit "office-vpn"
+        set subnet 198.51.100.0 255.255.255.0
+    next
+    edit "web-vip"
+        set subnet 10.30.1.10 255.255.255.255
+    next
+end
+config firewall policy
+    edit 1
+        set name "allow-https"
+        set srcintf "wan1"
+        set dstintf "dmz"
+        set srcaddr "all"
+        set dstaddr "web-vip"
+        set action accept
+        set service "HTTPS"
+    next
+    edit 2
+        set name "allow-vpn-ssh"
+        set srcintf "wan1"
+        set dstintf "dmz"
+        set srcaddr "office-vpn"
+        set dstaddr "web-vip"
+        set action accept
+        set service "SSH"
+    next
+    edit 3
+        set name "deny-all"
+        set srcintf "any"
+        set dstintf "any"
+        set srcaddr "all"
+        set dstaddr "all"
+        set action deny
+        set service "ALL"
+    next
+end

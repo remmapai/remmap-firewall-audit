@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<config version="11.0.0">
+  <devices>
+    <entry name="localhost.localdomain">
+      <vsys>
+        <entry name="vsys1">
+          <address>
+            <entry name="app-net"><ip-netmask>10.20.0.0/24</ip-netmask></entry>
+            <entry name="bastion"><ip-netmask>198.51.100.10/32</ip-netmask></entry>
+            <entry name="stale-obj"><ip-netmask>10.200.0.1/32</ip-netmask></entry>
+          </address>
+          <address-group>
+            <entry name="all-apps"><static><member>app-net</member></static></entry>
+          </address-group>
+          <service>
+            <entry name="custom-rdp"><protocol><tcp><port>3389</port></tcp></protocol></entry>
+            <entry name="unused-svc"><protocol><udp><port>9999</port></udp></protocol></entry>
+          </service>
+          <rulebase>
+            <security>
+              <rules>
+                <entry name="allow-rdp-any">
+                  <from><member>untrust</member></from>
+                  <to><member>trust</member></to>
+                  <source><member>any</member></source>
+                  <destination><member>all-apps</member></destination>
+                  <service><member>custom-rdp</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="deny-rdp-blocklist">
+                  <from><member>untrust</member></from>
+                  <to><member>trust</member></to>
+                  <source><member>203.0.113.5/32</member></source>
+                  <destination><member>app-net</member></destination>
+                  <service><member>custom-rdp</member></service>
+                  <action>deny</action>
+                </entry>
+                <entry name="allow-bastion-ssh">
+                  <from><member>untrust</member></from>
+                  <to><member>trust</member></to>
+                  <source><member>bastion</member></source>
+                  <destination><member>app-net</member></destination>
+                  <service><member>application-default</member></service>
+                  <application><member>ssh</member></application>
+                  <action>allow</action>
+                </entry>
+              </rules>
+            </security>
+          </rulebase>
+        </entry>
+      </vsys>
+    </entry>
+  </devices>
+</config>

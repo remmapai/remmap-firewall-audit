@@ -1,5 +1,5 @@
 name: "RemMap Firewall Audit"
-description: "Offline audit of iptables, nftables, ufw, pf, AWS/Azure/GCP security groups, and Terraform AWS security groups with SARIF output."
+description: "Offline audit of host, cloud, and enterprise firewalls (iptables, nftables, ufw, pf, AWS/Azure/GCP, Terraform, Palo Alto PAN-OS, FortiGate, Cisco ASA, Juniper SRX) with SARIF output."
 author: "RemMap"
 branding:
   icon: "shield"
@@ -9,7 +9,7 @@ inputs:
     description: "Firewall ruleset file, cloud security group export, or directory to audit"
     required: true
   input-format:
-    description: "Input format: auto, iptables, nftables, ufw, pf, aws-sg, azure-nsg, gcp-firewall, terraform-aws"
+    description: "Input format: auto, iptables, nftables, ufw, pf, aws-sg, azure-nsg, gcp-firewall, terraform-aws, palo-alto, fortigate, cisco-asa, juniper-srx"
     required: false
     default: "auto"
   fail-on:

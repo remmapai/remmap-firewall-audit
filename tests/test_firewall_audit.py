@@ -41,7 +41,7 @@ class TestCatalog(unittest.TestCase):
             self.assertTrue(r.title and r.remediation)
 
     def test_version(self):
-        self.assertEqual(__version__, "0.1.0")
+        self.assertEqual(__version__, "0.2.0")
 
 
 class TestDetection(unittest.TestCase):
@@ -309,7 +309,7 @@ class TestCli(unittest.TestCase):
             cwd=ROOT, env={"PYTHONPATH": str(ROOT / "src")}, capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("0.1.0", proc.stdout)
+        self.assertIn("0.2.0", proc.stdout)
 
     def test_stdin(self):
         proc = subprocess.run(
@@ -327,7 +327,7 @@ class TestMcp(unittest.TestCase):
         self.assertEqual(init["result"]["serverInfo"]["name"], "remmap-firewall-audit")
         self.assertIsNone(handle_rpc_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         tools = handle_rpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual({t["name"] for t in tools["result"]["tools"]}, {"audit_firewall_config", "audit_firewall_file", "list_rules"})
+        self.assertEqual({t["name"] for t in tools["result"]["tools"]}, {"audit_firewall_config", "audit_firewall_file", "query_reachability", "list_rules"})
         res = handle_rpc_message({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
             "name": "audit_firewall_config", "arguments": {"config": (FIX / "nftables-vulnerable.nft").read_text()}}})
         payload = json.loads(res["result"]["content"][0]["text"])

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remmap-firewall-audit"
-version = "0.1.0"
-description = "Zero-dependency offline auditor for iptables, nftables, ufw, pf, and AWS/Azure/GCP security groups, with SARIF, a GitHub Action, and an MCP server."
+version = "0.2.0"
+description = "Zero-dependency offline auditor and reachability engine for host, cloud, and enterprise firewalls (iptables, nftables, ufw, pf, AWS/Azure/GCP, Terraform, Palo Alto PAN-OS, FortiGate, Cisco ASA, Juniper SRX)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -16,6 +16,12 @@ keywords = [
   "nftables",
   "ufw",
   "pf",
+  "palo-alto",
+  "pan-os",
+  "fortigate",
+  "cisco-asa",
+  "juniper-srx",
+  "reachability",
   "security-groups",
   "aws",
   "azure",

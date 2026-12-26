@@ -5,9 +5,9 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![RemMap](https://img.shields.io/badge/RemMap-remmap.com%2Ftools-0b7285.svg)](https://remmap.com/tools)
 
-**Offline audit of host firewall rulesets and cloud security groups, as a zero-dependency CLI, library, GitHub Action, and stdio MCP server.**
+**Offline audit and reachability query engine for host, cloud, and enterprise firewall configurations, as a zero-dependency CLI, library, GitHub Action, and stdio MCP server.**
 
-`remmap-firewall-audit` reads exported firewall configuration and reports Internet-wide exposure of management, database, and infrastructure ports, allow-all rules, missing default-deny policies, shadowed rules, and overly broad sources. It never connects to a host or cloud account and makes no network calls.
+`remmap-firewall-audit` reads exported firewall configuration and reports Internet-wide exposure of management, database, and infrastructure ports, allow-all rules, missing default-deny policies, shadowed rules, cross-zone policy conflicts, unused address/service objects, and overly broad sources. It also evaluates offline reachability queries (`--query`) with full object-group expansion and shadowed-rule reporting. It never connects to a device, host, or cloud account and makes no network calls.
 
 ## Supported inputs
 
@@ -21,8 +21,12 @@
 | Azure network security groups | NSG JSON (`az network nsg show`) | `azure-nsg` |
 | GCP VPC firewall rules | `gcloud compute firewall-rules list --format=json` | `gcp-firewall` |
 | Terraform | `aws_security_group` (inline blocks and attribute lists), `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule`, `aws_vpc_security_group_egress_rule` | `terraform-aws` |
+| Palo Alto PAN-OS | `set` CLI format and XML `running-config.xml` (security rules, address/address-group, service/service-group) | `palo-alto` |
+| FortiGate (FortiOS) | `config firewall policy`, `address`, `addrgrp`, `service custom` | `fortigate` |
+| Cisco ASA | `access-list`, `object network/service`, `object-group`, `access-group` | `cisco-asa` |
+| Juniper SRX | `set security policies from-zone ... to-zone ...`, `set security address-book`, `set applications` | `juniper-srx` |
 
-The format is detected automatically. Rules that jump to user-defined iptables or nftables chains are followed. Rules that only match established or related connections, loopback traffic, and disabled cloud rules are not treated as new exposure. An allow rule that is fully shadowed by an earlier drop or reject is reported as shadowed and is not also reported as exposure.
+The format is detected automatically. Rules that jump to user-defined iptables or nftables chains are followed, and enterprise address/service object groups are recursively expanded. Rules that only match established or related connections, loopback traffic, and disabled rules are not treated as new exposure.
 
 ## Rules
 
@@ -51,6 +55,8 @@ The format is detected automatically. Rules that jump to user-defined iptables o
 | `FW021` | warning | exposure | Allow rule references a source that cannot be resolved statically |
 | `FW022` | error | input | Input could not be parsed |
 | `FW023` | warning | exposure | Allow rule has an inverted (negated) source match |
+| `FW024` | warning | logic | Contradictory allow/deny policy conflict across overlapping traffic |
+| `FW025` | info | hygiene | Unused firewall address or service object |
 
 ## Install
 
@@ -61,7 +67,7 @@ pip install remmap-firewall-audit
 Or from source:
 
 ```bash
-pip install git+https://github.com/remmapai/remmap-firewall-audit@v0.1.0
+pip install git+https://github.com/remmapai/remmap-firewall-audit@v0.2.0
 ```
 
 Requires Python 3.10 or newer and uses only the standard library.
@@ -73,35 +79,47 @@ Requires Python 3.10 or newer and uses only the standard library.
 iptables-save > rules.v4
 remmap-firewall-audit audit rules.v4
 
-# Audit a directory of exports and write SARIF for code scanning
+# Audit enterprise firewall configs (Palo Alto, FortiGate, Cisco ASA, Juniper SRX)
+remmap-firewall-audit audit running-config.xml fortigate.cfg asa.cfg srx.set
+
+# Offline reachability query with shadowed-rule reporting
+remmap-firewall-audit audit running-config.xml \
+  --query "src=203.0.113.42 dst=10.10.2.50 port=tcp/5432 src-zone=untrust dst-zone=trust"
+
+# Audit a directory of exports and write SARIF 2.1.0 (including remediation fixes metadata)
 remmap-firewall-audit audit firewall-exports/ --format sarif --output firewall.sarif
 
-# Cloud security groups
-aws ec2 describe-security-groups --output json | remmap-firewall-audit audit - --input-format aws-sg
-
-# Terraform
-remmap-firewall-audit audit infra/main.tf --fail-on warning
+# Baselines, ignore files, and PR diff mode
+remmap-firewall-audit audit firewall-exports/ --write-baseline .firewall-baseline.json --fail-on none
+remmap-firewall-audit audit firewall-exports/ --baseline .firewall-baseline.json --ignore-file .fwignore
+remmap-firewall-audit audit firewall-exports/ --changed-since origin/main
 
 # Rule catalog
 remmap-firewall-audit list-rules
 ```
 
-Exit codes: `0` no finding at or above `--fail-on`, `1` usage or read error, `2` findings at or above the threshold. Use `--ignore FW019` to suppress a rule.
+Exit codes: `0` no finding at or above `--fail-on`, `1` usage or read error, `2` findings at or above the threshold. Use `--ignore FW019` or `--ignore-file` to suppress rules.
 
 ## Library
 
 ```python
-from remmap_firewall_audit import audit_text
+from remmap_firewall_audit import audit_text, query_text
 
-fmt, findings = audit_text(open("rules.v4").read(), "rules.v4")
+fmt, findings = audit_text(open("running-config.xml").read(), "running-config.xml")
 for f in findings:
     print(f.rule_id, f.severity, f.line, f.message)
+
+res = query_text(
+    open("running-config.xml").read(),
+    "src=203.0.113.5 dst=10.20.0.10 port=tcp/3389 src-zone=untrust dst-zone=trust",
+)
+print(res.verdict, res.matched_rule, res.shadowed_rules)
 ```
 
 ## GitHub Action
 
 ```yaml
-- uses: remmapai/remmap-firewall-audit@v0.1.0
+- uses: remmapai/remmap-firewall-audit@v0.2.0
   with:
     path: firewall-exports/
     fail-on: error
@@ -124,11 +142,11 @@ for f in findings:
 }
 ```
 
-Tools: `audit_firewall_config` (ruleset text), `audit_firewall_file` (local path), `list_rules`. The server is read-only and offline.
+Tools: `audit_firewall_config` (ruleset text), `audit_firewall_file` (local path), `query_reachability` (offline reachability query against text or path), `list_rules`. The server is read-only and offline.
 
 ## Limitations
 
-- Static analysis of exported configuration only; runtime state, ipset/table contents, and referenced security groups are not resolved (reported as FW021 when a source cannot be resolved).
+- Static analysis of exported configuration only; runtime state, ipset/table contents, and external security groups are not resolved (reported as FW021 when a source cannot be resolved).
 - Terraform is parsed as a subset of HCL; values computed from variables or modules are not evaluated.
 - pf is last-match-wins unless `quick` is used, so shadow analysis is not applied to pf. AWS security groups are unordered allow-lists, so shadow analysis is not applied to them either.
 - Host firewall egress defaults are not flagged; unrestricted egress (FW012) is reported for cloud security groups and firewall rules.

@@ -160,7 +160,7 @@ _RULE_LIST: list[Rule] = [
     Rule(
         "FW022", "error", "input", "Input could not be parsed",
         "The file is not valid JSON/HCL for the detected format, or no supported firewall format was recognized.",
-        "Provide iptables-save, nft list ruleset, ufw status, pf.conf, AWS/Azure/GCP firewall JSON, or Terraform AWS security group HCL.",
+        "Provide iptables-save, nft list ruleset, ufw status, pf.conf, AWS/Azure/GCP firewall JSON, Terraform AWS HCL, Palo Alto PAN-OS (set/XML), FortiGate, Cisco ASA, or Juniper SRX configuration.",
         "",
     ),
     Rule(
@@ -169,6 +169,20 @@ _RULE_LIST: list[Rule] = [
         "which normally includes the Internet.",
         "Replace negated sources with explicit allow-lists of trusted sources.",
         "CWE-284",
+    ),
+    Rule(
+        "FW024", "warning", "logic", "Contradictory allow/deny policy conflict across overlapping traffic",
+        "An earlier allow rule overlaps with a later deny rule (same zone or across overlapping zones, CIDRs, and ports), "
+        "causing traffic intended to be denied to be permitted before the deny rule is evaluated.",
+        "Move the specific deny rule ahead of the broader allow rule, or narrow the allow rule so it does not overlap.",
+        "CWE-561",
+    ),
+    Rule(
+        "FW025", "info", "hygiene", "Unused firewall address or service object",
+        "An address object, address group, service object, or service group is defined in the configuration but never "
+        "referenced by any security policy or active object group.",
+        "Remove unreferenced firewall objects to keep the configuration minimal and easier to audit.",
+        "",
     ),
 ]
 

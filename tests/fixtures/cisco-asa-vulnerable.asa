@@ -1,0 +1,21 @@
+!
+object network WEB_NET
+ subnet 10.40.1.0 255.255.255.0
+object network DB_HOST
+ host 10.40.2.10
+object network UNUSED_NET
+ host 10.250.0.1
+object-group network PROD_SERVERS
+ network-object object WEB_NET
+ network-object object DB_HOST
+object-group service DB_PORTS tcp
+ port-object eq 3306
+object-group service UNUSED_PORTS tcp
+ port-object eq 9001
+!
+access-list OUTSIDE_IN remark Allow MySQL from anywhere
+access-list OUTSIDE_IN extended permit tcp any object-group PROD_SERVERS object-group DB_PORTS
+access-list OUTSIDE_IN extended deny tcp 203.0.113.0 255.255.255.0 object DB_HOST eq 3306
+access-list OUTSIDE_IN extended permit tcp any object WEB_NET eq ssh
+access-list OUTSIDE_IN extended deny ip any any
+access-group OUTSIDE_IN in interface outside

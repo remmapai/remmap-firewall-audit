@@ -1,0 +1,10 @@
+!
+object network MGMT_VPN
+ subnet 198.51.100.0 255.255.255.0
+object network WEB_VIP
+ host 10.40.1.10
+!
+access-list OUTSIDE_IN extended permit tcp any object WEB_VIP eq https
+access-list OUTSIDE_IN extended permit tcp object MGMT_VPN object WEB_VIP eq ssh
+access-list OUTSIDE_IN extended deny ip any any
+access-group OUTSIDE_IN in interface outside

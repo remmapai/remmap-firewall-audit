@@ -1,0 +1,14 @@
+set security address-book global address corp-vpn 198.51.100.0/24
+set security address-book global address web-vip 10.50.1.10/32
+set security policies from-zone untrust to-zone dmz policy allow-https match source-address any
+set security policies from-zone untrust to-zone dmz policy allow-https match destination-address web-vip
+set security policies from-zone untrust to-zone dmz policy allow-https match application junos-https
+set security policies from-zone untrust to-zone dmz policy allow-https then permit
+set security policies from-zone untrust to-zone dmz policy allow-vpn-ssh match source-address corp-vpn
+set security policies from-zone untrust to-zone dmz policy allow-vpn-ssh match destination-address web-vip
+set security policies from-zone untrust to-zone dmz policy allow-vpn-ssh match application junos-ssh
+set security policies from-zone untrust to-zone dmz policy allow-vpn-ssh then permit
+set security policies from-zone trust to-zone untrust policy allow-egress match source-address any
+set security policies from-zone trust to-zone untrust policy allow-egress match destination-address any
+set security policies from-zone trust to-zone untrust policy allow-egress match application junos-https
+set security policies from-zone trust to-zone untrust policy allow-egress then permit

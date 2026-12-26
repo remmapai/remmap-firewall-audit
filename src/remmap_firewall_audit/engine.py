@@ -1,18 +1,26 @@
-"""Audit engine: format dispatch, rule evaluation, and finding generation."""
+"""Audit engine: format dispatch, rule evaluation, conflict/unused checks, and finding generation."""
 
 from __future__ import annotations
 
 import ipaddress
 from pathlib import Path
-from typing import Any
 
-from .model import FwRule, merge_ranges
+from .model import (
+    FwRule,
+    merge_ranges,
+    nets_overlap,
+    port_ranges_overlap,
+    protos_overlap,
+    zones_overlap,
+)
 from .parsers_cloud import parse_aws, parse_azure, parse_gcp, parse_terraform
+from .parsers_enterprise import parse_cisco_asa, parse_fortigate, parse_juniper_srx, parse_palo_alto
 from .parsers_host import parse_pf, parse_ufw
 from .parsers_linux import FORMATS, ParseError, Parsed, detect_format, parse_iptables, parse_nftables
+from .reachability import ReachabilityQuery, ReachabilityResult, evaluate_reachability, parse_query_string
+from .rules import Finding, make_finding
 
 FORMATS_HELP = FORMATS
-from .rules import Finding, make_finding
 
 # Sensitive service ports -> (rule id, service label, protocols)
 SENSITIVE: dict[int, tuple[str, str, set[str]]] = {}
@@ -69,9 +77,16 @@ PARSERS = {
     "azure-nsg": parse_azure,
     "gcp-firewall": parse_gcp,
     "terraform-aws": parse_terraform,
+    "palo-alto": parse_palo_alto,
+    "fortigate": parse_fortigate,
+    "cisco-asa": parse_cisco_asa,
+    "juniper-srx": parse_juniper_srx,
 }
 
-SUPPORTED_EXTENSIONS = {".rules", ".txt", ".conf", ".json", ".tf", ".v4", ".v6", ".nft", ".pf", ".fw", ".save"}
+SUPPORTED_EXTENSIONS = {
+    ".rules", ".txt", ".conf", ".json", ".tf", ".v4", ".v6", ".nft", ".pf", ".fw", ".save",
+    ".xml", ".cfg", ".set", ".asa", ".srx", ".fgt", ".pan",
+}
 
 
 def _fam_label(r: FwRule) -> str:
@@ -86,6 +101,8 @@ def _where(r: FwRule) -> str:
     label = r.scope
     if r.cloud and r.text and r.text != r.scope and not r.text.startswith(r.scope):
         label = f"{r.scope}/{r.text}" if r.fmt != "aws-sg" else r.scope
+    elif r.rule_name and r.rule_name != r.scope:
+        label = f"{r.scope}/{r.rule_name}"
     return label
 
 
@@ -131,9 +148,9 @@ def _ports_cover(earlier: FwRule, later: FwRule) -> bool:
     return True
 
 
-def _nets(r: FwRule) -> list:
+def _nets(cidr_list: list[str]) -> list:
     out = []
-    for n in r.src_nets:
+    for n in cidr_list:
         try:
             out.append(ipaddress.ip_network(n))
         except ValueError:
@@ -141,20 +158,47 @@ def _nets(r: FwRule) -> list:
     return out
 
 
-def _src_cover(earlier: FwRule, later: FwRule) -> bool:
-    if earlier.src_negated or later.src_negated:
+def _addr_cover(
+    e_nets: list[str], e_any: bool, e_neg: bool, e_unres: str | None,
+    l_nets: list[str], l_any: bool, l_neg: bool, l_unres: str | None,
+) -> bool:
+    if e_neg or l_neg:
         return False
-    if earlier.src_unresolved or later.src_unresolved:
-        return bool(earlier.src_unresolved) and earlier.src_unresolved == later.src_unresolved and not later.src_any
-    if earlier.src_any:
+    if e_unres or l_unres:
+        return bool(e_unres) and e_unres == l_unres and not l_any
+    if e_any:
         return True
-    if later.src_any:
+    if l_any:
         return False
-    en = _nets(earlier)
-    for ln in _nets(later):
+    en = _nets(e_nets)
+    for ln in _nets(l_nets):
         if not any(ln.version == e.version and ln.subnet_of(e) for e in en):
             return False
-    return bool(later.src_nets)
+    return bool(l_nets)
+
+
+def _src_cover(earlier: FwRule, later: FwRule) -> bool:
+    return _addr_cover(
+        earlier.src_nets, earlier.src_any, earlier.src_negated, earlier.src_unresolved,
+        later.src_nets, later.src_any, later.src_negated, later.src_unresolved,
+    )
+
+
+def _dst_cover(earlier: FwRule, later: FwRule) -> bool:
+    return _addr_cover(
+        earlier.dst_nets, earlier.dst_any, earlier.dst_negated, earlier.dst_unresolved,
+        later.dst_nets, later.dst_any, later.dst_negated, later.dst_unresolved,
+    )
+
+
+def _zones_cover(earlier_zones: list[str], later_zones: list[str]) -> bool:
+    ez = {z.lower() for z in earlier_zones if z}
+    lz = {z.lower() for z in later_zones if z}
+    if not ez or "any" in ez:
+        return True
+    if not lz or "any" in lz:
+        return False
+    return lz <= ez
 
 
 def _sensitive_hits(r: FwRule) -> dict[str, list[tuple[int, str]]]:
@@ -194,20 +238,15 @@ def evaluate(parsed: Parsed, target: str) -> list[Finding]:
             findings.append(make_finding("FW020", f"Firewall rule {r.text or r.scope} is disabled.", target, r.line))
             continue
         if r.direction == "out":
-            if r.action == "allow" and "any" in r.protos and _all_ports(r) and not r.cloud or (
-                r.cloud and r.action == "allow" and "any" in r.protos and _all_ports(r)
-            ):
-                # Only flag explicit egress allow-all; destination restriction is not modelled for host firewalls,
-                # where 'allow outgoing' is the common default.
-                if r.cloud:
-                    findings.append(
-                        make_finding(
-                            "FW012",
-                            f"Egress rule in {_where(r)} allows all protocols and ports to any destination.",
-                            target,
-                            r.line,
-                        )
+            if r.cloud and r.action == "allow" and "any" in r.protos and _all_ports(r):
+                findings.append(
+                    make_finding(
+                        "FW012",
+                        f"Egress rule in {_where(r)} allows all protocols and ports to any destination.",
+                        target,
+                        r.line,
                     )
+                )
             continue
         if not _is_inbound_allow(r):
             continue
@@ -231,9 +270,8 @@ def evaluate(parsed: Parsed, target: str) -> list[Finding]:
                 make_finding("FW019", f"Allow rule in {_where(r)} has no description.", target, r.line)
             )
         if not world:
-            # Overly broad but not Internet-wide sources on sensitive ports.
             broad = []
-            for n in _nets(r):
+            for n in _nets(r.src_nets):
                 limit = 16 if n.version == 4 else 32
                 if n.prefixlen < limit:
                     broad.append(str(n))
@@ -296,7 +334,7 @@ def evaluate(parsed: Parsed, target: str) -> list[Finding]:
                 if hi - lo + 1 >= 100:
                     findings.append(
                         make_finding(
-                            "FW015" if False else "FW011",
+                            "FW011",
                             f"Allow rule in {_where(r)} opens port range {lo}-{hi} ({hi - lo + 1} ports) from {_src_desc(r)}.",
                             target,
                             r.line,
@@ -316,6 +354,8 @@ def evaluate(parsed: Parsed, target: str) -> list[Finding]:
             )
 
     findings.extend(_shadow_findings(parsed, target))
+    findings.extend(_conflict_findings(parsed, target))
+    findings.extend(_unused_object_findings(parsed, target))
     return _dedupe(findings)
 
 
@@ -336,9 +376,15 @@ def _shadow_pairs(parsed: Parsed) -> list[tuple[FwRule, FwRule]]:
             for earlier in rules[:idx]:
                 if not earlier.terminal or earlier.established_only:
                     continue
+                if earlier.rule_name and later.rule_name and earlier.rule_name == later.rule_name and earlier.line == later.line:
+                    continue
                 if parsed.fmt == "ufw" and earlier.families != later.families:
                     continue
-                if not _proto_covers(earlier, later) or not _ports_cover(earlier, later) or not _src_cover(earlier, later):
+                if not _proto_covers(earlier, later) or not _ports_cover(earlier, later):
+                    continue
+                if not _src_cover(earlier, later) or not _dst_cover(earlier, later):
+                    continue
+                if not _zones_cover(earlier.src_zones, later.src_zones) or not _zones_cover(earlier.dst_zones, later.dst_zones):
                     continue
                 if earlier.loopback_only and not later.loopback_only:
                     continue
@@ -368,6 +414,86 @@ def _shadow_findings(parsed: Parsed, target: str) -> list[Finding]:
     return out
 
 
+def _conflict_findings(parsed: Parsed, target: str) -> list[Finding]:
+    """Detect contradictory allow-before-deny conflicts across overlapping zones, CIDRs, and ports."""
+    if parsed.fmt in ("pf", "aws-sg", "terraform-aws"):
+        return []
+    active = [
+        r for r in sorted(parsed.rules, key=lambda x: x.order)
+        if r.action in ("allow", "deny") and not r.disabled and not r.established_only
+    ]
+    shadow_set = {(id(later), id(earlier)) for later, earlier in _shadow_pairs(parsed)}
+    out: list[Finding] = []
+    for idx, later in enumerate(active):
+        if later.action != "deny":
+            continue
+        # A catch-all deny-any-any at the end of a ruleset is standard default-deny, not a conflict.
+        if later.src_any and later.dst_any and "any" in later.protos and _all_ports(later):
+            continue
+        for earlier in active[:idx]:
+            if earlier.action != "allow" or not earlier.terminal or earlier.loopback_only:
+                continue
+            if earlier.rule_name and later.rule_name and earlier.rule_name == later.rule_name and earlier.line == later.line:
+                continue
+            # Require compatible directions when zones aren't explicitly defined
+            has_zones = bool(earlier.src_zones or earlier.dst_zones or later.src_zones or later.dst_zones)
+            if not has_zones and (earlier.scope != later.scope or earlier.direction != later.direction):
+                continue
+            if has_zones:
+                if not zones_overlap(earlier.src_zones, later.src_zones):
+                    continue
+                if not zones_overlap(earlier.dst_zones, later.dst_zones):
+                    continue
+            if not protos_overlap(earlier.protos, later.protos):
+                continue
+            if not port_ranges_overlap(earlier.ports, later.ports):
+                continue
+            if not nets_overlap(earlier.src_nets, earlier.src_any, later.src_nets, later.src_any, earlier.src_negated, later.src_negated):
+                continue
+            if not nets_overlap(earlier.dst_nets, earlier.dst_any, later.dst_nets, later.dst_any, earlier.dst_negated, later.dst_negated):
+                continue
+            # Avoid duplicating pure same-scope full shadow on host firewalls (already FW015);
+            # always report cross-zone conflicts and partial allow-before-deny overlaps, plus enterprise allow-before-deny.
+            is_cross_zone = has_zones and (
+                set(z.lower() for z in earlier.src_zones) != set(z.lower() for z in later.src_zones)
+                or set(z.lower() for z in earlier.dst_zones) != set(z.lower() for z in later.dst_zones)
+                or earlier.scope != later.scope
+            )
+            is_enterprise = parsed.fmt in ("palo-alto", "fortigate", "cisco-asa", "juniper-srx")
+            if not is_cross_zone and not is_enterprise and (id(later), id(earlier)) in shadow_set:
+                continue
+            elabel = earlier.rule_name or earlier.text or earlier.scope
+            llabel = later.rule_name or later.text or later.scope
+            kind = "Cross-zone policy conflict" if is_cross_zone else "Policy conflict"
+            out.append(
+                make_finding(
+                    "FW024",
+                    f"{kind}: deny rule '{llabel}' in {later.scope} is contradicted/bypassed by earlier allow rule '{elabel}'"
+                    + (f" at line {earlier.line}" if earlier.line else "")
+                    + ".",
+                    target,
+                    later.line,
+                )
+            )
+            break
+    return out
+
+
+def _unused_object_findings(parsed: Parsed, target: str) -> list[Finding]:
+    out: list[Finding] = []
+    for obj in parsed.objects:
+        if not obj.referenced:
+            out.append(
+                make_finding(
+                    "FW025",
+                    f"Unused {obj.kind} object '{obj.name}' is defined but never referenced by any policy rule.",
+                    target,
+                    obj.line,
+                )
+            )
+    return out
+
+
 def _dedupe(findings: list[Finding]) -> list[Finding]:
     seen = set()
     out = []
@@ -382,17 +508,37 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
+def parse_text(text: str, target: str = "<input>", fmt: str = "auto") -> tuple[str, Parsed]:
+    detected = detect_format(text, target) if fmt == "auto" else fmt
+    if detected not in PARSERS:
+        raise ParseError(f"unsupported format '{detected}'")
+    return detected, PARSERS[detected](text, target)
+
+
+def parse_file(path: Path, fmt: str = "auto") -> tuple[str, Parsed]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return parse_text(text, str(path), fmt)
+
+
 def audit_text(text: str, target: str = "<input>", fmt: str = "auto") -> tuple[str, list[Finding]]:
     try:
-        detected = detect_format(text, target) if fmt == "auto" else fmt
-        if detected not in PARSERS:
-            raise ParseError(f"unsupported format '{detected}'")
-        parsed = PARSERS[detected](text, target)
+        detected, parsed = parse_text(text, target, fmt)
     except ParseError as exc:
         return "unknown", [make_finding("FW022", f"Input could not be parsed: {exc}", target)]
     except (ValueError, KeyError, TypeError) as exc:
         return fmt, [make_finding("FW022", f"Input could not be parsed: {exc}", target)]
     return detected, evaluate(parsed, target)
+
+
+def query_text(text: str, query_str: str, target: str = "<input>", fmt: str = "auto") -> ReachabilityResult:
+    query = parse_query_string(query_str)
+    _, parsed = parse_text(text, target, fmt)
+    return evaluate_reachability(parsed, query, target=target)
+
+
+def query_file(path: Path, query_str: str, fmt: str = "auto") -> ReachabilityResult:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return query_text(text, query_str, target=str(path), fmt=fmt)
 
 
 def collect_files(paths: list[str]) -> list[Path]:
@@ -401,7 +547,10 @@ def collect_files(paths: list[str]) -> list[Path]:
         p = Path(raw)
         if p.is_dir():
             for child in sorted(p.rglob("*")):
-                if child.is_file() and (child.suffix.lower() in SUPPORTED_EXTENSIONS or child.name in ("pf.conf", "rules.v4", "rules.v6")):
+                if child.is_file() and (
+                    child.suffix.lower() in SUPPORTED_EXTENSIONS
+                    or child.name in ("pf.conf", "rules.v4", "rules.v6")
+                ):
                     files.append(child)
         elif p.is_file():
             files.append(p)

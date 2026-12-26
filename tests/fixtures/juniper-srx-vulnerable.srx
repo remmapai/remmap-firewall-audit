@@ -1,0 +1,25 @@
+set security address-book global address admin-vpn 198.51.100.0/24
+set security address-book global address app-net 10.50.1.0/24
+set security address-book global address db-node 10.50.2.5/32
+set security address-book global address stale-host 10.99.50.5/32
+set security address-book global address-set backend-set address app-net
+set security address-book global address-set backend-set address db-node
+set applications application custom-mongo protocol tcp destination-port 27017
+set applications application unused-app protocol tcp destination-port 8889
+set security policies from-zone untrust to-zone trust policy allow-mongo-any match source-address any
+set security policies from-zone untrust to-zone trust policy allow-mongo-any match destination-address backend-set
+set security policies from-zone untrust to-zone trust policy allow-mongo-any match application custom-mongo
+set security policies from-zone untrust to-zone trust policy allow-mongo-any then permit
+set security policies from-zone untrust to-zone trust policy deny-mongo-attacker match source-address 203.0.113.9/32
+set security policies from-zone untrust to-zone trust policy deny-mongo-attacker match destination-address db-node
+set security policies from-zone untrust to-zone trust policy deny-mongo-attacker match application custom-mongo
+set security policies from-zone untrust to-zone trust policy deny-mongo-attacker then deny
+set security policies from-zone untrust to-zone trust policy allow-admin-ssh match source-address admin-vpn
+set security policies from-zone untrust to-zone trust policy allow-admin-ssh match destination-address app-net
+set security policies from-zone untrust to-zone trust policy allow-admin-ssh match application junos-ssh
+set security policies from-zone untrust to-zone trust policy allow-admin-ssh then permit
+set security policies from-zone untrust to-zone trust policy disabled-rdp match source-address any
+set security policies from-zone untrust to-zone trust policy disabled-rdp match destination-address app-net
+set security policies from-zone untrust to-zone trust policy disabled-rdp match application junos-rdp
+set security policies from-zone untrust to-zone trust policy disabled-rdp then permit
+deactivate security policies from-zone untrust to-zone trust policy disabled-rdp

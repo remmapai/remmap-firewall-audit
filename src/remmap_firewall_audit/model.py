@@ -11,6 +11,17 @@ ALL_PORTS: list[PortRange] = [(0, 65535)]
 
 
 @dataclass
+class DefinedObject:
+    """An address, address-group, service, or service-group defined in a firewall config."""
+
+    name: str
+    kind: str  # "address" | "address-group" | "service" | "service-group"
+    line: int | None = None
+    referenced: bool = False
+    scope: str = ""
+
+
+@dataclass
 class FwRule:
     fmt: str
     target: str
@@ -36,6 +47,14 @@ class FwRule:
     order: int = 0
     text: str = ""
     cloud: bool = False
+    # Enterprise / reachability extensions (backward-compatible defaults)
+    dst_nets: list[str] = field(default_factory=list)
+    dst_any: bool = True
+    dst_negated: bool = False
+    dst_unresolved: str | None = None
+    src_zones: list[str] = field(default_factory=list)  # empty = any zone
+    dst_zones: list[str] = field(default_factory=list)  # empty = any zone
+    rule_name: str | None = None
 
     def covers_port(self, port: int) -> bool:
         if self.ports is None:
@@ -63,6 +82,62 @@ def merge_ranges(ranges: list[PortRange]) -> list[PortRange]:
     return out
 
 
+def port_ranges_overlap(a: list[PortRange] | None, b: list[PortRange] | None) -> bool:
+    """True if two destination port specifications share at least one port."""
+    if a is None or b is None:
+        return True
+    for alo, ahi in a:
+        for blo, bhi in b:
+            if alo <= bhi and blo <= ahi:
+                return True
+    return False
+
+
+def protos_overlap(a: set[str], b: set[str]) -> bool:
+    return "any" in a or "any" in b or bool(a & b)
+
+
+def nets_overlap(
+    a_nets: list[str],
+    a_any: bool,
+    b_nets: list[str],
+    b_any: bool,
+    a_negated: bool = False,
+    b_negated: bool = False,
+) -> bool:
+    """True if two CIDR address sets have a non-empty intersection."""
+    if a_negated or b_negated:
+        return True
+    if a_any or b_any:
+        return True
+    if not a_nets or not b_nets:
+        return False
+    parsed_a = []
+    for n in a_nets:
+        try:
+            parsed_a.append(ipaddress.ip_network(n, strict=False))
+        except ValueError:
+            continue
+    for nb in b_nets:
+        try:
+            net_b = ipaddress.ip_network(nb, strict=False)
+        except ValueError:
+            continue
+        for net_a in parsed_a:
+            if net_a.version == net_b.version and net_a.overlaps(net_b):
+                return True
+    return False
+
+
+def zones_overlap(a_zones: list[str], b_zones: list[str]) -> bool:
+    """True if two zone lists overlap (empty or containing 'any' means wildcard)."""
+    a_low = {z.lower() for z in a_zones if z}
+    b_low = {z.lower() for z in b_zones if z}
+    if not a_low or "any" in a_low or not b_low or "any" in b_low:
+        return True
+    return bool(a_low & b_low)
+
+
 def parse_network(token: str) -> tuple[str | None, bool]:
     """Return (normalized CIDR, non_canonical_any). None if not an IP network."""
     t = token.strip().strip('"').strip("'")
@@ -76,11 +151,25 @@ def parse_network(token: str) -> tuple[str | None, bool]:
     return str(net), noncanon
 
 
+def ip_range_to_cidrs(start_ip: str, end_ip: str) -> list[str]:
+    """Convert an IPv4/IPv6 start-end range into minimal summarized CIDR strings."""
+    try:
+        a = ipaddress.ip_address(start_ip.strip())
+        b = ipaddress.ip_address(end_ip.strip())
+        if a.version != b.version:
+            return []
+        if int(a) > int(b):
+            a, b = b, a
+        return [str(n) for n in ipaddress.summarize_address_range(a, b)]
+    except ValueError:
+        return []
+
+
 ANY_TOKENS = {"any", "anywhere", "all", "*", "internet", "0.0.0.0/0", "::/0", "any4", "any6"}
 
 
 def classify_sources(tokens: list[str]) -> dict:
-    """Classify a list of source tokens into world/any, networks, unresolved refs."""
+    """Classify a list of source or destination tokens into world/any, networks, unresolved refs."""
     res = {"src_any": False, "nets": [], "noncanon": False, "unresolved": None, "families": set()}
     cleaned = [t.strip().strip('"').strip("'") for t in tokens if t and t.strip()]
     if not cleaned:

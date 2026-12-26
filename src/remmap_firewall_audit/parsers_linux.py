@@ -8,7 +8,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 
-from .model import ALL_PORTS, FwRule, classify_sources, parse_port_token
+from .model import ALL_PORTS, DefinedObject, FwRule, classify_sources, parse_port_token
 
 FORMATS = (
     "iptables",
@@ -19,6 +19,10 @@ FORMATS = (
     "azure-nsg",
     "gcp-firewall",
     "terraform-aws",
+    "palo-alto",
+    "fortigate",
+    "cisco-asa",
+    "juniper-srx",
 )
 
 
@@ -41,6 +45,7 @@ class Parsed:
     rules: list[FwRule] = field(default_factory=list)
     policies: list[Policy] = field(default_factory=list)
     notes: list[tuple[str, str, int | None]] = field(default_factory=list)  # (rule_id, message, line)
+    objects: list[DefinedObject] = field(default_factory=list)
     inactive: bool = False
 
 
@@ -55,6 +60,18 @@ def detect_format(text: str, path: str = "") -> str:
         except json.JSONDecodeError as exc:
             raise ParseError(f"invalid JSON: {exc}") from exc
         return _detect_json(data)
+    if (s.startswith("<?xml") or s.startswith("<config") or s.startswith("<devices") or s.startswith("<vsys")) and (
+        "<rulebase" in text or "<pre-rulebase" in text or "<security>" in text or "<address>" in text
+    ):
+        return "palo-alto"
+    if re.search(r"(?m)^\s*set\s+security\s+(policies\s+from-zone|address-book|zones\s+security-zone)\b", text):
+        return "juniper-srx"
+    if re.search(r"(?m)^\s*set\s+(?:(?:shared|vsys\s+\S+|device-group\s+\S+)\s+)?(?:(?:pre-|post-)?rulebase\s+security\s+rules|address\s+\S+\s+ip-(?:netmask|range))\b", text):
+        return "palo-alto"
+    if re.search(r"(?mi)^\s*config\s+firewall\s+(policy|address|addrgrp|service)\b", text):
+        return "fortigate"
+    if re.search(r"(?mi)^\s*(?:access-list\s+\S+\s+extended\s+(?:permit|deny)|access-group\s+\S+\s+(?:in|out)\s+interface|object-group\s+(?:network|service)\s+\S+)", text):
+        return "cisco-asa"
     if re.search(r'(?m)^\s*resource\s+"aws_(security_group|vpc_security_group_(ingress|egress)_rule|security_group_rule)"', text):
         return "terraform-aws"
     if re.search(r"(?m)^\s*\*(filter|nat|mangle|raw|security)\s*$", text) or re.search(r"(?m)^\s*-P (INPUT|FORWARD|OUTPUT)\b", text):
