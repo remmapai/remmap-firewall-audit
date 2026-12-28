@@ -1,3 +1,14 @@
+> **Consolidated into flagship RemMap (`v0.11.0+`)**
+>
+> All rules (`FW001-FW025`) and detection logic from `remmap-firewall-audit` now live in the unified flagship CLI: **[remmapai/remmap](https://github.com/remmapai/remmap)** (`network` module).
+>
+> Install & run:
+> ```bash
+> pip install remmap
+> remmap firewall <path>
+> ```
+> This standalone repository is archived for historical reference.
+
 # remmap-firewall-audit
 
 [![CI](https://github.com/remmapai/remmap-firewall-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/remmapai/remmap-firewall-audit/actions/workflows/ci.yml)
